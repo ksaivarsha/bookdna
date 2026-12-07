@@ -1,4 +1,7 @@
-const BASE_URL = 'http://localhost:8000'
+// Where the backend lives. Under `npm run dev` it's uvicorn on port 8000.
+// The Docker/Kubernetes build sets VITE_API_BASE_URL=/api, so the browser calls
+// its own origin and nginx forwards /api/* to the backend Service.
+const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'
 
 function getSessionId() {
   let id = localStorage.getItem('bookdna_session')

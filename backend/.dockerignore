@@ -1,0 +1,9 @@
+# Keep secrets, local databases, and caches out of the image.
+.env
+.env.*
+!.env.example
+*.db
+__pycache__/
+*.py[cod]
+venv/
+.venv/

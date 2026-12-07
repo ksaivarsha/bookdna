@@ -1,0 +1,67 @@
+# nginx config for the BookDNA frontend container.
+#
+# This is a *template*: at startup the official nginx image replaces ${...}
+# placeholders that match environment variables (BACKEND_URL,
+# NGINX_LOCAL_RESOLVERS) and writes the result to /etc/nginx/conf.d/default.conf.
+# nginx's own variables like $uri are left alone because no env var has that name.
+#
+# It serves the built React app and forwards two path prefixes elsewhere:
+#   /api/*    -> the backend (BACKEND_URL, the Kubernetes Service)
+#   /ingest/* -> PostHog (same split as vite.config.js)
+
+# DNS server for looking up the PostHog hosts at request time. Filled in from the
+# container's /etc/resolv.conf, so it works in Docker and in Kubernetes alike.
+resolver ${NGINX_LOCAL_RESOLVERS} valid=30s ipv6=off;
+
+server {
+    listen 80;
+    server_name _;
+
+    root /usr/share/nginx/html;
+    index index.html;
+
+    # ── Backend API ─────────────────────────────────────────────────────
+    location /api/ {
+        # The trailing "/" swaps the matched "/api/" for "/":
+        #   /api/books/search?q=x  ->  ${BACKEND_URL}/books/search?q=x
+        proxy_pass ${BACKEND_URL}/;
+
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # Recommendations stream back line by line (NDJSON). With buffering on,
+        # nginx would hold the lines until the response ends, and every shelf
+        # would appear at once.
+        proxy_buffering off;
+        # The three-shelf Claude call and For You can take 20-30 s.
+        proxy_read_timeout 120s;
+    }
+
+    # ── PostHog reverse proxy ───────────────────────────────────────────
+    # A variable in proxy_pass makes nginx look the host up per request (via the
+    # resolver above) instead of at startup, so no internet at startup can't
+    # stop nginx from starting.
+    location ~ ^/ingest/(static|array)/ {
+        set $ph_assets us-assets.i.posthog.com;
+        rewrite ^/ingest/(.*)$ /$1 break;
+        proxy_pass https://$ph_assets;
+        proxy_set_header Host $ph_assets;
+        proxy_ssl_server_name on;
+    }
+    location /ingest/ {
+        set $ph_ingest us.i.posthog.com;
+        rewrite ^/ingest/(.*)$ /$1 break;
+        proxy_pass https://$ph_ingest;
+        proxy_set_header Host $ph_ingest;
+        proxy_ssl_server_name on;
+    }
+
+    # ── The React app ───────────────────────────────────────────────────
+    # Serve the file if it exists, otherwise index.html, so reloading a page
+    # like /?q=circe still loads the app.
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}
