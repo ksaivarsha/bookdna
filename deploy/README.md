@@ -37,3 +37,29 @@ images in your local Docker. `kind load` copies them in, so no registry is neede
 Re-run it after every rebuild, with a **new tag**.
 
 To delete everything: `kind delete cluster --name bookdna`.
+
+## 3. Create the Secret and install the chart
+
+```bash
+deploy/create-secret.sh backend/.env       # prints only the key names
+helm install bookdna deploy/bookdna --wait  # --wait: return once pods are Ready
+kubectl get pods,svc,pvc                    # 2 pods Running, PVC Bound
+```
+
+## 4. Open the app
+
+```bash
+kubectl port-forward svc/bookdna-frontend 8080:80   # keep this running
+```
+
+Then visit http://localhost:8080. In a Codespace, open the forwarded port 8080
+from the Ports tab. The port-forward stops when you close that terminal, and it
+breaks if the frontend pod it is attached to is replaced. Just run it again.
+
+Useful checks:
+
+```bash
+curl localhost:8080/api/health                       # through nginx to the backend
+kubectl exec deploy/bookdna-backend -- ls -l /data   # the SQLite file on the volume
+kubectl logs deploy/bookdna-backend -f               # timing lines per search
+```
