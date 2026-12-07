@@ -1,0 +1,22 @@
+# PersistentVolumeClaim: a request for durable storage. Kubernetes (via kind's
+# local-path provisioner) creates a volume to match, and it outlives any pod,
+# so the SQLite database survives restarts, upgrades and rollbacks.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: bookdna-data
+  labels:
+    {{- include "bookdna.labels" . | nindent 4 }}
+  annotations:
+    # Keep the database even on `helm uninstall`. Delete by hand if you mean it:
+    #   kubectl delete pvc bookdna-data
+    helm.sh/resource-policy: keep
+spec:
+  # ReadWriteOnce: one node can mount it read-write. Fine for one SQLite writer.
+  accessModes: ["ReadWriteOnce"]
+  {{- with .Values.persistence.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.persistence.size }}

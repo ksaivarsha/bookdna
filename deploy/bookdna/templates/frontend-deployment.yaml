@@ -1,0 +1,48 @@
+# The frontend: nginx serving the built React app and proxying /api and /ingest.
+# It's stateless, so it can have several replicas and the default rolling update.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bookdna-frontend
+  labels:
+    {{- include "bookdna.labels" . | nindent 4 }}
+    app.kubernetes.io/component: frontend
+spec:
+  replicas: {{ .Values.frontend.replicas }}
+  selector:
+    matchLabels:
+      {{- include "bookdna.selector" . | nindent 6 }}
+      app.kubernetes.io/component: frontend
+  template:
+    metadata:
+      labels:
+        {{- include "bookdna.selector" . | nindent 8 }}
+        app.kubernetes.io/component: frontend
+    spec:
+      containers:
+        - name: frontend
+          image: "{{ .Values.frontend.image.repository }}:{{ .Values.frontend.image.tag }}"
+          imagePullPolicy: {{ .Values.frontend.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.frontend.port }}
+          env:
+            # Fills ${BACKEND_URL} in nginx.conf.template; points at the backend Service.
+            - name: BACKEND_URL
+              value: "http://bookdna-backend:{{ .Values.backend.port }}"
+          # nginx serving index.html is enough to say the frontend is up. We
+          # deliberately don't probe /api/health: a backend outage shouldn't
+          # take the frontend out of the Service too.
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.frontend.resources | nindent 12 }}

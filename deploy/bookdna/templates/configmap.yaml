@@ -1,0 +1,12 @@
+# ConfigMap: plain, non-secret key/value settings. The backend reads every key
+# as an environment variable (envFrom in backend-deployment.yaml).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bookdna-config
+  labels:
+    {{- include "bookdna.labels" . | nindent 4 }}
+data:
+  {{- range $key, $value := .Values.config }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}

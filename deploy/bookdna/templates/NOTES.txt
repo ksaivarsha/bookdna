@@ -1,0 +1,7 @@
+BookDNA is deploying (release "{{ .Release.Name }}", revision {{ .Release.Revision }}).
+
+Watch the pods:     kubectl get pods -w
+Open the app:       kubectl port-forward svc/bookdna-frontend 8080:80
+                    then visit http://localhost:8080
+
+The backend needs the Secret "{{ .Values.secret.name }}" (see deploy/create-secret.sh).

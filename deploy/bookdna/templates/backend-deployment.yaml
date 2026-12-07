@@ -1,0 +1,94 @@
+# Deployment: "keep N copies of this pod running". If the pod crashes or is
+# deleted, the Deployment creates a new one. Changing the pod template (new
+# image tag, new config) rolls out new pods.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bookdna-backend
+  labels:
+    {{- include "bookdna.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backend
+spec:
+  # Exactly one: SQLite allows a single writer, and the volume is ReadWriteOnce.
+  replicas: 1
+  # Recreate = stop the old pod before starting the new one, so two pods never
+  # write to the same SQLite file. (The default, RollingUpdate, overlaps them.)
+  # Cost: a few seconds of downtime on each upgrade.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "bookdna.selector" . | nindent 6 }}
+      app.kubernetes.io/component: backend
+  template:
+    metadata:
+      labels:
+        {{- include "bookdna.selector" . | nindent 8 }}
+        app.kubernetes.io/component: backend
+      annotations:
+        # A ConfigMap change doesn't restart pods by itself. Putting its hash
+        # here changes the pod template whenever the config changes, which
+        # triggers a rollout on `helm upgrade`.
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      securityContext:
+        # Matches the user in backend/Dockerfile; fsGroup makes the mounted
+        # volume writable by that user.
+        runAsUser: 10001
+        runAsNonRoot: true
+        fsGroup: 10001
+      containers:
+        - name: backend
+          image: "{{ .Values.backend.image.repository }}:{{ .Values.backend.image.tag }}"
+          imagePullPolicy: {{ .Values.backend.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.backend.port }}
+          # Every ConfigMap key becomes an environment variable.
+          envFrom:
+            - configMapRef:
+                name: bookdna-config
+          env:
+            # Required: if the Secret or key is missing, the pod won't start
+            # (CreateContainerConfigError), which is what we want.
+            - name: ANTHROPIC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secret.name }}
+                  key: ANTHROPIC_API_KEY
+            # Optional: the app doesn't use Braintrust yet, so start without it.
+            - name: BRAINTRUST_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secret.name }}
+                  key: BRAINTRUST_API_KEY
+                  optional: true
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          # readinessProbe: "can this pod take traffic right now?" While it
+          # fails, the Service sends it no requests, but the pod isn't restarted.
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.backend.probes.path }}
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            failureThreshold: 3
+          # livenessProbe: "is this process stuck?" After failureThreshold
+          # failures in a row, the kubelet kills and restarts the container.
+          # Kept looser than readiness so a slow moment doesn't cause a restart.
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.backend.probes.path }}
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.backend.resources | nindent 12 }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: bookdna-data

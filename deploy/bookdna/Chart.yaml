@@ -1,0 +1,7 @@
+# Chart.yaml: the chart's identity card.
+apiVersion: v2              # chart format version (v2 = Helm 3+)
+name: bookdna
+description: BookDNA book recommendations (FastAPI backend + React/nginx frontend)
+type: application
+version: 0.1.0              # version of the chart itself (the packaging)
+appVersion: "0.1"           # version of the app it deploys (informational)

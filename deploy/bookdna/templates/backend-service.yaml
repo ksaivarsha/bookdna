@@ -1,0 +1,20 @@
+# Service: a stable name and IP in front of the backend pods. Pods come and go
+# with new IPs; the Service ("bookdna-backend") stays put, and cluster DNS
+# resolves it. nginx's BACKEND_URL points here. ClusterIP = reachable only
+# from inside the cluster.
+apiVersion: v1
+kind: Service
+metadata:
+  name: bookdna-backend
+  labels:
+    {{- include "bookdna.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backend
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "bookdna.selector" . | nindent 4 }}
+    app.kubernetes.io/component: backend
+  ports:
+    - name: http
+      port: 8000          # the Service's port
+      targetPort: http    # the container's named port
