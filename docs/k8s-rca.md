@@ -1,4 +1,4 @@
-# RCA: backend outage after a Helm upgrade with a misspelled Secret name
+# RCA 1: backend outage after a Helm upgrade with a misspelled Secret name
 
 **Date:** 2026-12-07 · **Environment:** local kind cluster `bookdna`, Helm release `bookdna` · **Impact:** about 80 s of API outage (every `/api` call returned 502; the page shell still loaded) · **Status:** resolved, safeguard added
 
@@ -53,6 +53,61 @@ Red herring: `kubectl get events` also showed several older `Readiness probe fai
 - **Preview before applying:** `helm template` with the new values (or the `helm-diff` plugin) shows exactly which lines change.
 - **Change values in `values.yaml` and commit, rather than one-off `--set`.** The change gets reviewed, and the next plain `helm upgrade` doesn't silently drop it.
 - **Accept that `Recreate` means downtime** on every backend change, and that a bad change means an outage. The real fix for zero-downtime deploys is moving the database to a server (e.g. Postgres) so the backend can run several replicas with a rolling update.
+
+---
+
+# RCA 2: backend never Ready after a probe path change
+
+**Impact:** about 80 s of API outage (502) with a manual rollback, and about 58 s when the same change was retried with `--rollback-on-failure` · **Status:** resolved
+
+Also deliberate.
+
+## What happened
+
+| Time | Event |
+|---|---|
+| 23:07:37 | `helm upgrade bookdna deploy/bookdna --set backend.probes.path=/healthz --wait --timeout 45s` (revision 6). The backend only serves `/health`. |
+| 23:07:37 | `Recreate` stops the healthy pod. The new pod **starts fine** (uvicorn running), but every probe gets **404**. |
+| +15 s | Readiness has failed 3 times in a row. The pod stays `0/1 Running`, the Service has no ready endpoint, and nginx returns 502. |
+| +40 s | Liveness uses the same path, so after 3 failures the kubelet **kills and restarts** the container (`RESTARTS 1`). This would have turned into a restart loop. |
+| 23:08:23 | Helm times out; revision 6 is `failed` and the broken pod stays in place. |
+| 23:08:50 | `helm rollback bookdna 5 --wait` (revision 7). Healthy about 10 s later. |
+| 23:09:08 | The same bad upgrade, this time with **`--rollback-on-failure --timeout 45s`** (revision 8). |
+| 23:09:54 | Helm rolls back **by itself** after the timeout (revision 9, "Rollback to 7"); healthy at 23:10:06. |
+
+**Root cause:** the probes pointed at a path the app doesn't serve. The app was healthy; Kubernetes was asking the wrong question.
+
+**Contributing factors:** readiness and liveness share one `probes.path` value, so a single typo both took the pod out of the Service *and* made Kubernetes restart it. And, as in RCA 1, `Recreate` had already stopped the working pod.
+
+## How we found it
+
+1. **`kubectl get pods`**: `0/1 Running` with `RESTARTS` going up. Unlike RCA 1 the container *runs*, so this is a health-check problem or an app crash, not a config error.
+2. **`kubectl describe pod`** → Events: `Readiness probe failed: HTTP probe failed with statuscode: 404` and `Liveness probe failed: … 404`, then `Container backend failed liveness probe, will be restarted`. The `Liveness:`/`Readiness:` lines show the probe target: `http-get http://:http/healthz`.
+3. **`kubectl logs deploy/bookdna-backend`**: this time there *are* app logs, and they show `"GET /healthz HTTP/1.1" 404 Not Found` from the kubelet's IP. The app is answering, just not on that path.
+4. **`kubectl logs … --previous`**: the killed run ended with `Shutting down`, the normal response to a kill signal. It wasn't a crash, which rules out the app.
+5. **`helm get values bookdna --revision 6`** points to the override `backend.probes.path=/healthz`.
+
+Red herring: one `Readiness probe failed: … connection refused` right after start. That's uvicorn still booting, as in RCA 1. The 404s are the real signal.
+
+## Fix
+
+- **Immediate:** `helm rollback bookdna 5 --wait`.
+- **Showed** that `--rollback-on-failure` recovers without anyone stepping in. It doesn't avoid the outage, though: with `Recreate`, the app is down for about the whole `--timeout`. A shorter timeout means a shorter outage, but it must stay longer than a normal startup.
+
+## Prevention
+
+- **Don't expose the probe path as a setting** unless it really varies. It's fixed by the app's code, so hardcoding `/health` in the template removes this whole class of typo. Alternatively, add a `helm test` hook that curls the configured path and fails on anything but 200.
+- **Make liveness more forgiving than readiness, or give it a different check.** A liveness probe that fails for the same reason as readiness turns "not ready" into a restart loop. A `startupProbe` stops liveness from running until the app has started once.
+- **Always use `--rollback-on-failure`**, with a timeout close to real startup time.
+
+## The two failures compared
+
+| | RCA 1: missing Secret | RCA 2: wrong probe path |
+|---|---|---|
+| Pod status | `CreateContainerConfigError` | `0/1 Running`, restarts climbing |
+| `kubectl logs` | none (container never started) | app logs showing `GET /healthz 404` |
+| Where the answer was | `describe` Events: `secret "…" not found` | `describe` Events: `probe failed … 404`, plus the logs |
+| Caught by the chart's pre-flight check? | yes (since `5a720fc`) | no: the app has to run before it shows |
 
 ## Confusing things during setup
 
