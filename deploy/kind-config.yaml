@@ -1,0 +1,11 @@
+# kind cluster definition for local BookDNA development.
+# Create it with:  kind create cluster --config deploy/kind-config.yaml
+#
+# kind runs each Kubernetes "node" as a Docker container on this machine.
+# One node is enough here: it acts as both the control plane (the API server,
+# scheduler, etc.) and the worker that runs our pods.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: bookdna
+nodes:
+  - role: control-plane
