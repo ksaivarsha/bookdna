@@ -5,7 +5,7 @@
 backend:
   image:
     repository: bookdna-backend
-    tag: "0.1"
+    tag: "0.2"
     # IfNotPresent: use the image already on the node (we load it with
     # `kind load`) instead of trying to download it from Docker Hub.
     pullPolicy: IfNotPresent
@@ -44,7 +44,7 @@ config:
   BOOKDNA_DB_PATH: /data/bookdna.db
   # The browser talks to nginx on the same origin, so CORS barely matters;
   # this covers `kubectl port-forward ... 8080:80`.
-  ALLOWED_ORIGINS: http://localhost:8080
+  ALLOWED_ORIGINS: http://localhost:8080,http://127.0.0.1:8080
 
 # The Secret is NOT created by this chart (so keys never pass through Helm's
 # values or release history). Create it first with deploy/create-secret.sh.
