@@ -63,3 +63,32 @@ curl localhost:8080/api/health                       # through nginx to the back
 kubectl exec deploy/bookdna-backend -- ls -l /data   # the SQLite file on the volume
 kubectl logs deploy/bookdna-backend -f               # timing lines per search
 ```
+
+## 5. Upgrade, break, diagnose, roll back
+
+```bash
+# Upgrade: new image tag and/or config value
+docker build -t bookdna-backend:0.2 backend
+kind load docker-image bookdna-backend:0.2 --name bookdna
+helm upgrade bookdna deploy/bookdna --set backend.image.tag=0.2 --rollback-on-failure --timeout 2m
+helm history bookdna
+
+# Diagnose a pod that won't start
+kubectl get pods                                   # STATUS column: CreateContainerConfigError, CrashLoopBackOff, ...
+kubectl describe pod <pod>                         # read the Events at the bottom first
+kubectl logs <pod>                                 # app output (empty if the container never started)
+kubectl logs <pod> --previous                      # output of the last crashed run
+kubectl get events --sort-by=.lastTimestamp --field-selector type=Warning
+helm get values bookdna --revision <n>             # what was overridden in that revision
+
+# Roll back to a known-good revision
+helm rollback bookdna <revision> --wait
+```
+
+`--rollback-on-failure` is Helm v4's name for v3's `--atomic`: if the pods
+aren't Ready within `--timeout`, Helm rolls back by itself. The chart also
+refuses to install or upgrade if the API-key Secret is missing (see the
+`bookdna.checkSecret` helper and [docs/k8s-rca.md](../docs/k8s-rca.md)).
+
+Readiness-probe "connection refused" warnings in the first seconds after a pod
+starts are normal: uvicorn isn't listening yet. Worry only if they continue.

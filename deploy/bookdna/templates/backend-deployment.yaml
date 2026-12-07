@@ -1,6 +1,7 @@
 # Deployment: "keep N copies of this pod running". If the pod crashes or is
 # deleted, the Deployment creates a new one. Changing the pod template (new
 # image tag, new config) rolls out new pods.
+{{- include "bookdna.checkSecret" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
